@@ -157,7 +157,7 @@ extension OverridesStore {
     import math
     import os
 
-    from mitmproxy import http
+    from mitmproxy import ctx, http
 
     OVERRIDES_PATH = os.path.expanduser("~/.mitmmenubar/overrides.json")
 
@@ -166,6 +166,28 @@ extension OverridesStore {
     _hosts = set(os.environ.get("MITMMENUBAR_HOSTS", "").split(",")) - {""}
     _pac = os.environ.get("MITMMENUBAR_PAC")
     _pac_url = "http://127.0.0.1:8080/capture.pac"
+    _parent_timer = None
+
+
+    def running():
+        # macOS reparents this process if the app crashes or is force-quit.
+        owner = os.environ.get("MITMMENUBAR_PARENT_PID")
+        if owner is None:
+            return
+
+        def check_parent():
+            global _parent_timer
+            if str(os.getppid()) != owner:
+                ctx.master.shutdown()
+            else:
+                _parent_timer = asyncio.get_running_loop().call_later(1, check_parent)
+
+        check_parent()
+
+
+    def done():
+        if _parent_timer is not None:
+            _parent_timer.cancel()
 
 
     def _in_scope(flow):

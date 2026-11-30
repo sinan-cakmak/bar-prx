@@ -55,6 +55,7 @@ final class MitmwebManager: ObservableObject {
         env["MITMMENUBAR_PAC"] = selected.pac
         env["MITMMENUBAR_HOSTS"] = selected.hosts.joined(separator: ",")
         env["MITMMENUBAR_READY_TOKEN"] = token
+        env["MITMMENUBAR_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)
         child.environment = env
         child.standardError = FileHandle.nullDevice
         child.standardOutput = FileHandle.nullDevice

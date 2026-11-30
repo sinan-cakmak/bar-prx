@@ -235,8 +235,8 @@ struct MenuContentView: View {
                 .panelStyle()
             } else {
                 VStack(spacing: 8) {
-                    ForEach($overrides.rules) { $rule in
-                        RuleRow(rule: $rule, isExpanded: Binding(
+                    ForEach(overrides.rules) { rule in
+                        RuleRow(rule: $overrides.rules.binding(for: rule), isExpanded: Binding(
                             get: { expandedRuleID == rule.id },
                             set: { expandedRuleID = $0 ? rule.id : nil }
                         ), onCommit: { overrides.save() }, onDelete: {
@@ -296,6 +296,20 @@ private struct SettingsToggle: View {
                 .controlSize(.small)
                 .accessibilityLabel(title)
         }
+    }
+}
+
+extension Binding where Value == [OverrideRule] {
+    /// A focused text field can finish editing after SwiftUI removes its row.
+    /// Resolve each edit by ID and ignore late writes to a deleted rule.
+    func binding(for snapshot: OverrideRule) -> Binding<OverrideRule> {
+        Binding<OverrideRule>(
+            get: { wrappedValue.first { $0.id == snapshot.id } ?? snapshot },
+            set: { updated in
+                guard let index = wrappedValue.firstIndex(where: { $0.id == snapshot.id }) else { return }
+                wrappedValue[index] = updated
+            }
+        )
     }
 }
 

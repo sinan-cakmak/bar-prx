@@ -22,6 +22,7 @@ class Response:
 
 
 sys.modules["mitmproxy"] = types.SimpleNamespace(
+    ctx=types.SimpleNamespace(),
     http=types.SimpleNamespace(HTTPFlow=object, Response=Response)
 )
 addon = types.ModuleType("response_override")

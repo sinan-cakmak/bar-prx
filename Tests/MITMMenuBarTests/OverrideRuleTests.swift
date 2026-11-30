@@ -1,8 +1,28 @@
 import Foundation
 import XCTest
+import SwiftUI
 @testable import MITMMenuBar
 
 final class OverrideRuleTests: XCTestCase {
+    func testEditingBindingSurvivesRowRemoval() {
+        let first = OverrideRule(endpoint: "/first")
+        let second = OverrideRule(endpoint: "/second")
+        var rules = [first, second]
+        let list = Binding(get: { rules }, set: { rules = $0 })
+        let firstEditor = list.binding(for: first)
+        let secondEditor = list.binding(for: second)
+
+        rules.removeFirst()
+        secondEditor.endpoint.wrappedValue = "/updated"
+        firstEditor.endpoint.wrappedValue = "/late-edit"
+        XCTAssertEqual(firstEditor.wrappedValue, first)
+        XCTAssertEqual(rules.map(\.endpoint), ["/updated"])
+        rules.removeAll()
+        _ = secondEditor.statusCode.wrappedValue
+        secondEditor.statusCode.wrappedValue = 201
+        XCTAssertTrue(rules.isEmpty)
+    }
+
     func testLegacyRuleKeepsMockWithNoDelay() throws {
         let json = """
         {"id":"A7828C85-38B1-4E6A-834E-C88A567207D3","endpoint":"/users",
