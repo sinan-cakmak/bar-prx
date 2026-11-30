@@ -1,6 +1,6 @@
 # MITM Menu Bar
 
-A macOS menu bar app for controlling mitmproxy's system proxy and web console.
+A macOS menu bar app for inspecting selected hosts with mitmproxy.
 
 Everything lives in a single menu bar popup. Settings and rules scroll while the
 app status and main controls stay visible. Endpoint rows show the path, host,
@@ -8,18 +8,12 @@ method, status, and any configured delay; click a row to edit it.
 
 ## Features
 
-- **Toggle system proxy** on/off (HTTP and HTTPS)
+- **Capture selected hosts** in a dedicated Chrome profile or a client with its own automatic proxy configuration
 - **Launch mitmweb** console as a background process, on a **configurable web port**
-- **One-click "Start all / Stop all"** — enables the proxy and console together
 - **Response overrides** — mock any endpoint by returning custom JSON (great for React Native / API development); matching requests are short-circuited and never hit the real server. The response editor is **drag-resizable**
 - **Response delays** — add a per-endpoint delay in seconds to mocked or real server responses, without holding up unrelated requests
 - **CORS bypass (dev)** — inject `Access-Control-Allow-*` headers and answer preflight requests so a browser dev client can call APIs that don't allow its origin
-- **Menu bar icon** whose color reflects state:
-  - Gray `network.slash`: both off
-  - Blue `network`: proxy on
-  - Green shield: proxy + console on (working)
-  - Yellow shield: console only
-  - **Red warning triangle**: proxy on but console off — traffic is black-holed (no internet)
+- **Menu bar icon** — gray when idle, orange during startup or shutdown, green once the capture listener is ready
 
 ## Requirements
 
@@ -75,22 +69,26 @@ Open **MITM Menu Bar** from Applications, or:
 open /Applications/MITMMenuBar.app
 ```
 
-## Permissions
-
-**Network Settings** — `networksetup` may prompt for an admin password the first
-time the proxy is toggled.
-
 ## Usage
 
 Click the menu bar icon to open the popup:
 
-- **Start all / Stop all** — enable the proxy and start the console in one click
-- **System proxy** — toggle the system proxy. Enabling it also starts the console
-  (the proxy points traffic at the console, so it must be running); stopping the
-  console turns the proxy back off
-- **Web Console** — start/stop mitmweb
+- **Hosts to inspect** — enter exact hostnames separated by commas. On first use,
+  the app suggests hosts from enabled rules with full URLs. For path-only rules,
+  enter the API host yourself.
+- **Start capture**, then **Open debug browser** — visit your site in the dedicated
+  Chrome window. Each host selection has a separate browser profile. Matching
+  requests use mitmproxy; everything else in that window connects directly.
+  Other applications keep their normal network settings.
+- **Copy setup URL** — for another client on this Mac, paste the URL into that
+  client's automatic proxy configuration (PAC) setting. For a client that only
+  supports macOS proxy settings, use the URL in Network > Details > Proxies >
+  Automatic proxy configuration during capture. That setting applies to every
+  app honoring the service's proxy settings. Restore your settings afterward.
+- **Stop capture** — stops the app's listener. The debug browser can fall back
+  to a direct connection. Stop before editing hosts or changing the console port.
 - **Console port** — the mitmweb web UI port (default `8081`); persisted across
-  launches. Changing it while running restarts the console
+  launches
 - **Open console** — opens `http://127.0.0.1:<port>` (enabled while running)
 - **Bypass CORS** — see [CORS bypass](#cors-bypass) below
 - **Response Overrides** — mock endpoints inline (see below)
@@ -115,7 +113,7 @@ In the **Response Overrides** section of the popup:
    - **Status code** — defaults to `200`; available when overriding the response
    - **Response body (JSON)** — the custom payload returned to the client. Drag the
      bottom-right grip to resize the editor
-2. Make sure the **Web Console** is running.
+2. Include the endpoint's host in **Hosts to inspect** and start capture.
 
 Editing an endpoint/status field and pressing **Enter** commits it. When a request
 matches an enabled rule with **Override response** on, mitmproxy short-circuits it and returns your custom JSON —
@@ -148,13 +146,13 @@ Enable **Bypass CORS** and the addon will:
 - inject `Access-Control-Allow-Origin` (reflecting the request's `Origin`),
   `-Allow-Methods`, `-Allow-Headers`, and `-Allow-Credentials` into responses.
 
-This requires the **system proxy on** and the **mitmproxy CA cert trusted** in the
-browser (needed to decrypt HTTPS). It's a dev-only workaround — the real fix is the
+This requires traffic from the debug client to reach the capture listener and its
+HTTPS client to trust the mitmproxy CA. It's a dev-only workaround — the real fix is the
 backend allowing your origin.
 
 > **HTTPS note:** For `https://` endpoints (most APIs), the client/simulator must
-> trust mitmproxy's CA certificate. With the proxy on, visit
-> [mitm.it](http://mitm.it) to install it. See the
+> trust mitmproxy's CA certificate. To use mitmproxy's setup page, include
+> `mitm.it` in the host selection and visit [mitm.it](http://mitm.it) in the debug browser. See the
 > [mitmproxy certificate docs](https://docs.mitmproxy.org/stable/concepts-certificates/).
 
 ## Configuration
@@ -162,45 +160,28 @@ backend allowing your origin.
 Configurable in the app:
 - **Console (web UI) port** — default `8081`, persisted via `UserDefaults`
 
-Hardcoded (edit the source to change):
-- Proxy host `127.0.0.1`, proxy port `8080`, network interface `Wi-Fi` —
-  `Sources/MITMMenuBar/ProxyManager.swift`
-- mitmweb launch args (`--ignore-hosts`, addon) — `Sources/MITMMenuBar/MitmwebManager.swift`
-
-Apple/iCloud and WhatsApp media hosts bypass TLS inspection so those apps keep
-working while the proxy is enabled. Their encrypted traffic will not appear in
-mitmweb and cannot be targeted by response overrides.
+- **Capture hosts** — saved on successful launch of the process. Capture listens
+  on `127.0.0.1:8080`. The same host selection generates the PAC and mitmweb's
+  HTTPS inspection filter.
 
 ## Troubleshooting
 
-### Proxy not toggling
-- Ensure you're connected to Wi-Fi
-- Check System Settings > Network > Wi-Fi > Details > Proxies
+### Old system proxy still enabled
+- If you previously routed Wi-Fi through this app, turn off the manual HTTP and
+  HTTPS entries pointing to `127.0.0.1:8080` in Network > Wi-Fi > Details > Proxies.
 
 ### Web console not launching
 - Verify mitmproxy is installed: `which mitmweb`
 
 ### Overrides not applying
-- Make sure the **Web Console** is running (overrides only work while mitmweb runs)
+- Make sure capture is ready and the client is using the current host selection
 - Check that the endpoint substring actually appears in the request URL
 - Confirm the rule is enabled and its JSON body is valid
 
 ### CORS still failing
 - Confirm **Bypass CORS** is on and the **Web Console** is running
-- For `https://` APIs, the mitmproxy CA cert must be trusted in the browser (visit [mitm.it](http://mitm.it) with the proxy on)
-- Make sure the browser's traffic actually goes through the system proxy
-
-### "No internet" while the proxy is on
-- The proxy needs the console (mitmweb) listening. The app couples them so this
-  shouldn't happen; if the icon is a **red triangle**, toggle everything off
-
-### iCloud or WhatsApp media does not load
-- Restart the Web Console after updating the app so the current bypass list is
-  applied. iCloud and WhatsApp media connections are passed through without TLS
-  inspection because those clients reject intercepted certificates.
-
-### Icon not updating
-- Status refreshes when you open the popup — there is no background polling
+- For HTTPS APIs, trust the mitmproxy CA in the debug client (see the HTTPS note above)
+- Include the API hostname and open your site in the debug browser
 
 ## Auto-Start on Login
 

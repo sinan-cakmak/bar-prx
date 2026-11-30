@@ -163,6 +163,13 @@ extension OverridesStore {
 
     _cache = {"mtime": None, "data": {"rules": [], "corsBypass": False}}
     _DELAY_KEY = "mitmmenubar_delay_seconds"
+    _hosts = set(os.environ.get("MITMMENUBAR_HOSTS", "").split(",")) - {""}
+    _pac = os.environ.get("MITMMENUBAR_PAC")
+    _pac_url = "http://127.0.0.1:8080/capture.pac"
+
+
+    def _in_scope(flow):
+        return not _hosts or flow.request.host.lower().rstrip(".") in _hosts
 
 
     def _load():
@@ -218,6 +225,15 @@ extension OverridesStore {
 
 
     def request(flow: http.HTTPFlow) -> None:
+        if _pac is not None and flow.request.pretty_url == _pac_url:
+            flow.response = http.Response.make(200, _pac.encode(), {
+                "Content-Type": "application/x-ns-proxy-autoconfig",
+                "Cache-Control": "no-store",
+                "X-Capture-Session": os.environ.get("MITMMENUBAR_READY_TOKEN", ""),
+            })
+            return
+        if not _in_scope(flow):
+            return
         # Capture this request's delay so live edits cannot change it mid-flight.
         flow.metadata.pop(_DELAY_KEY, None)
         data = _load()
@@ -271,6 +287,8 @@ extension OverridesStore {
 
 
     async def response(flow: http.HTTPFlow) -> None:
+        if not _in_scope(flow) or flow.request.pretty_url == _pac_url:
+            return
         # Global CORS bypass: add headers to real (passed-through) responses.
         if _load()["corsBypass"]:
             for key, value in _cors_headers(flow).items():

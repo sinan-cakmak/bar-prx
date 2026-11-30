@@ -4,15 +4,15 @@ import AppKit
 /// The entire app lives in this popup. Keep the header and footer visible while
 /// settings and response rules scroll, so a large rule list never leaves the screen.
 struct MenuContentView: View {
-    @ObservedObject var proxy: ProxyManager
     @ObservedObject var mitmweb: MitmwebManager
     @ObservedObject var overrides: OverridesStore
 
     @State private var expandedRuleID: UUID?
     @State private var portDraft = ""
     @State private var invalidPort = false
+    @State private var hosts = ""
+    @State private var loadedHosts = false
 
-    private var everythingOn: Bool { proxy.isEnabled && mitmweb.isRunning }
     private var enabledRuleCount: Int { overrides.rules.filter(\.enabled).count }
     private var contentHeight: CGFloat {
         let available = (NSScreen.main?.visibleFrame.height ?? 800) - 180
@@ -58,8 +58,11 @@ struct MenuContentView: View {
         .onAppear {
             NSApp.activate(ignoringOtherApps: true)
             portDraft = String(mitmweb.webPort)
-            proxy.checkStatus()
-            mitmweb.checkStatus()
+            if !loadedHosts {
+                hosts = UserDefaults.standard.string(forKey: "captureHosts")
+                    ?? CaptureScope.suggestedHosts(from: overrides.rules)
+                loadedHosts = true
+            }
         }
         .onChange(of: mitmweb.webPort) { portDraft = String($0) }
         .onChange(of: overrides.rules) { _ in overrides.save() }
@@ -95,59 +98,62 @@ struct MenuContentView: View {
     }
 
     private var powerButton: some View {
-        Button(action: toggleEverything) {
-            Label(everythingOn ? "Stop all" : "Start all",
-                  systemImage: everythingOn ? "stop.fill" : "play.fill")
+        Button {
+            if mitmweb.state == .idle, let scope = CaptureScope(hosts) {
+                commitPort()
+                if !invalidPort { mitmweb.start(scope) }
+            } else { mitmweb.stop() }
+        } label: {
+            Label(mitmweb.state == .idle ? "Start capture" : "Stop capture",
+                  systemImage: mitmweb.state == .idle ? "play.fill" : "stop.fill")
         }
         .buttonStyle(.bordered)
         .controlSize(.regular)
-        .help(everythingOn ? "Disable the proxy and stop the web console" : "Start the web console and enable the proxy")
+        .disabled(mitmweb.state == .stopping || (mitmweb.state == .idle && CaptureScope(hosts) == nil))
     }
 
     private var statusText: String {
-        if everythingOn { return "Proxy and console running" }
-        if proxy.isEnabled { return "Console offline · traffic interrupted" }
-        if mitmweb.isRunning { return "Console running · proxy off" }
-        return "Ready to start"
+        switch mitmweb.state {
+        case .idle: return "Capture off"
+        case .starting: return "Checking capture listener…"
+        case .running: return "Capture ready"
+        case .stopping: return "Stopping capture…"
+        }
     }
 
     private var statusColor: Color {
-        if everythingOn { return .green }
-        if proxy.isEnabled { return .red }
-        if mitmweb.isRunning { return .orange }
-        return .secondary
+        switch mitmweb.state {
+        case .idle: return .secondary
+        case .starting, .stopping: return .orange
+        case .running: return .green
+        }
     }
 
     private var connectionSection: some View {
         VStack(spacing: 0) {
-            SettingsToggle(title: "System proxy", subtitle: "Route HTTP and HTTPS traffic",
-                           symbol: "network", isOn: Binding(
-                get: { proxy.isEnabled },
-                set: { on in
-                    if on {
-                        if !mitmweb.isRunning { mitmweb.start() }
-                        proxy.enable()
-                    } else {
-                        proxy.disable()
+            VStack(alignment: .leading, spacing: 7) {
+                Text("Hosts to inspect").fontWeight(.medium)
+                TextField("api.example.com, assets.example.com", text: $hosts)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("Hosts to inspect")
+                    .disabled(mitmweb.state != .idle)
+                Text(!hosts.isEmpty && CaptureScope(hosts) == nil
+                     ? "Use exact hostnames, separated by commas. Omit paths and wildcards."
+                     : "Only these hosts go through capture in the debug browser.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("Open debug browser") { mitmweb.openDebugBrowser() }
+                    Button("Copy setup URL") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(CaptureScope.pacURL, forType: .string)
                     }
+                    .help("Automatic proxy configuration URL for other clients on this Mac.")
                 }
-            ))
-            .padding(12)
-
-            Divider().padding(.leading, 42)
-
-            SettingsToggle(title: "Web console", subtitle: "Inspect requests at localhost:\(mitmweb.webPort)",
-                           symbol: "terminal", isOn: Binding(
-                get: { mitmweb.isRunning },
-                set: { on in
-                    if on {
-                        mitmweb.start()
-                    } else {
-                        mitmweb.stop()
-                        if proxy.isEnabled { proxy.disable() }
-                    }
+                .disabled(mitmweb.state != .running)
+                if let message = mitmweb.message {
+                    Text(message).font(.caption).foregroundStyle(.orange)
                 }
-            ))
+            }
             .padding(12)
 
             Divider()
@@ -160,7 +166,8 @@ struct MenuContentView: View {
                         .frame(width: 64)
                         .onSubmit(commitPort)
                         .accessibilityLabel("Console port")
-                        .help("Press Return to apply. Changing the port restarts the console.")
+                        .disabled(mitmweb.state != .idle)
+                        .help("Stop capture before changing the console port.")
                     Spacer()
                     Button {
                         if let url = URL(string: "http://127.0.0.1:\(mitmweb.webPort)") {
@@ -171,10 +178,10 @@ struct MenuContentView: View {
                     }
                     .buttonStyle(.borderless)
                     .foregroundStyle(.primary)
-                    .disabled(!mitmweb.isRunning)
+                    .disabled(mitmweb.state != .running)
                 }
                 if invalidPort {
-                    Label("Enter a port from 1 to 65535.", systemImage: "exclamationmark.circle")
+                    Label("Use a port from 1 to 65535, except capture port 8080.", systemImage: "exclamationmark.circle")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
@@ -252,28 +259,15 @@ struct MenuContentView: View {
         }
     }
 
-    private func toggleEverything() {
-        if everythingOn {
-            proxy.disable()
-            mitmweb.stop()
-        } else {
-            mitmweb.start()
-            proxy.enable()
-        }
-    }
-
     private func commitPort() {
         guard let port = Int(portDraft.trimmingCharacters(in: .whitespacesAndNewlines)),
-              (1...65535).contains(port) else {
+              (1...65535).contains(port), port != 8080 else {
             invalidPort = true
             return
         }
         invalidPort = false
         portDraft = String(port)
-        if port != mitmweb.webPort {
-            mitmweb.webPort = port
-            mitmweb.applyPortChange()
-        }
+        mitmweb.savePort(port)
     }
 }
 

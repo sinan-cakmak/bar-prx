@@ -31,7 +31,7 @@ exec(compile(sys.stdin.read(), "response_override.py", "exec"), addon.__dict__)
 def flow(path="/users", method="GET"):
     return types.SimpleNamespace(
         request=types.SimpleNamespace(
-            pretty_url="https://example.test" + path, method=method,
+            pretty_url="https://example.test" + path, method=method, host="example.test",
             headers={"Origin": "https://client.test"},
         ),
         response=None, metadata={},
@@ -60,6 +60,26 @@ class AddonTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(addon.asyncio, "sleep", new_callable=AsyncMock) as sleep:
             await addon.response(current)
         return sleep
+
+    async def test_non_target_is_never_mocked_delayed_or_cors_modified(self):
+        self.configure([rule(delaySeconds=30)], cors=True)
+        with patch.object(addon, "_hosts", {"capture.test"}):
+            current = flow()
+            addon.request(current)
+            self.assertIsNone(current.response)
+            current.response = Response(200, b"upstream", {})
+            (await self.respond(current)).assert_not_awaited()
+            self.assertEqual(current.response.headers, {})
+
+    async def test_pac_served_before_user_rules(self):
+        self.configure([{**rule(), "endpoint": "capture.pac"}], cors=True)
+        with patch.object(addon, "_pac", "test-pac"), patch.object(addon, "_hosts", {"capture.test"}):
+            current = flow()
+            current.request.pretty_url = addon._pac_url
+            addon.request(current)
+            self.assertEqual(current.response.content, b"test-pac")
+            await self.respond(current)
+            self.assertNotIn("Access-Control-Allow-Origin", current.response.headers)
 
     async def test_delay_only_preserves_upstream_response(self):
         self.configure([rule(overrideResponse=False, delaySeconds=5)])
